@@ -12,50 +12,77 @@ export const createOrganization = async (
 
     if (!name || !slug) {
       return res.status(400).json({
-        message: "Organization name and slug are required"
+        message: "Organization name and slug are required",
       });
     }
 
     const userId = res.locals.user.userId;
 
-    const existingOrganization = await prisma.organization.findUnique({
-      where: { slug }
-    });
+    const existingOrganization =
+      await prisma.organization.findUnique({
+        where: { slug },
+      });
 
     if (existingOrganization) {
       return res.status(409).json({
-        message: "Organization slug already exists"
+        message: "Organization slug already exists",
       });
     }
 
+    // Find the default FREE plan
+    const freePlan = await prisma.plan.findUnique({
+      where: { name: "FREE" },
+    });
+
+    if (!freePlan) {
+      return res.status(500).json({
+        message: "Default FREE plan not found",
+      });
+    }
+
+    // Create organization, owner and subscription
     const organization = await prisma.organization.create({
       data: {
         name,
         slug,
+
         memberships: {
           create: {
             userId,
-            role: "OWNER"
-          }
-        }
-      }
+            role: "OWNER",
+          },
+        },
+
+        subscription: {
+          create: {
+            planId: freePlan.id,
+            status: "ACTIVE",
+          },
+        },
+      },
+
+      include: {
+        subscription: {
+          include: {
+            plan: true,
+          },
+        },
+      },
     });
 
     return res.status(201).json({
       message: "Organization created successfully",
-      organization
+      organization,
     });
 
   } catch (error) {
     console.error("Organization creation error:", error);
 
     return res.status(500).json({
-      message: "Something went wrong"
+      message: "Something went wrong",
     });
   }
 };
-
-
 // 2. Get My Organizations
 export const getMyOrganizations = async (
   req: Request,
