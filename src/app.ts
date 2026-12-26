@@ -1,3 +1,4 @@
+import subscriptionRoutes from "./routes/subscriptionRoutes";
 import organizationRoutes from "./routes/organizationRoutes";
 import authRoutes from "./routes/authRoutes";
 import { prisma } from "./config/prisma";
@@ -5,6 +6,7 @@ import express from "express";
 import cors from "cors";
 
 const app = express();
+app.use("/api/subscriptions", subscriptionRoutes);
 
 app.use(cors());
 app.use(express.json());
