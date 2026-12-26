@@ -1,0 +1,29 @@
+
+# Dependencies
+node_modules/
+frontend/node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+frontend/.env
+frontend/.env.*
+
+# Build files
+dist/
+build/
+.next/
+out/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Generated files
+src/generated/prisma/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
