@@ -1,3 +1,4 @@
+import paymentRoutes from "./routes/paymentRoutes";
 import subscriptionRoutes from "./routes/subscriptionRoutes";
 import organizationRoutes from "./routes/organizationRoutes";
 import authRoutes from "./routes/authRoutes";
@@ -6,12 +7,16 @@ import express from "express";
 import cors from "cors";
 
 const app = express();
-app.use("/api/subscriptions", subscriptionRoutes);
 
 app.use(cors());
 app.use(express.json());
-app.use("/api/auth", authRoutes); 
+app.use("/api/payments", paymentRoutes);
+
+// Routes
+app.use("/api/auth", authRoutes);
 app.use("/api/organizations", organizationRoutes);
+app.use("/api/subscriptions", subscriptionRoutes);
+
 app.get("/", (req, res) => {
   res.send("SaaS Starter Backend is running!");
 });

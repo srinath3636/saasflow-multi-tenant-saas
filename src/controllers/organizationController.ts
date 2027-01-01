@@ -1,4 +1,4 @@
-
+import { createAuditLog } from "../services/auditService";
 import { Request, Response } from "express";
 import { prisma } from "../config/prisma";
 
@@ -41,7 +41,8 @@ export const createOrganization = async (
     }
 
     // Create organization, owner and subscription
-    const organization = await prisma.organization.create({
+     const organization = await prisma.$transaction(async (tx) => {
+    const createdOrganization = await tx.organization.create({
       data: {
         name,
         slug,
@@ -69,6 +70,17 @@ export const createOrganization = async (
         },
       },
     });
+
+      await createAuditLog({
+    organizationId: createdOrganization.id,
+    userId,
+    action: "ORGANIZATION_CREATED",
+    description: `Organization ${name} was created`,
+    metadata: { name, slug }
+  }, tx);
+
+  return createdOrganization;
+});
 
     return res.status(201).json({
       message: "Organization created successfully",
@@ -195,13 +207,68 @@ export const addOrganizationMember = async (
       });
     }
 
-    const newMembership = await prisma.membership.create({
-      data: {
-        userId: newUser.id,
-        organizationId,
-        role: role as "ADMIN" | "MEMBER" | "VIEWER"
-      }
+   const newMembership = await prisma.$transaction(
+  async (tx) => {
+    // Get organization's subscription and plan
+    const subscription = await tx.subscription.findUnique({
+      where: { organizationId },
+      include: { plan: true }
     });
+
+    // Verify active subscription
+    if (
+      !subscription ||
+      subscription.status !== "ACTIVE" ||
+      (subscription.endDate &&
+        subscription.endDate <= new Date())
+    ) {
+      throw new Error("SUBSCRIPTION_INACTIVE");
+    }
+
+    // Count existing organization members
+    const memberCount = await tx.membership.count({
+      where: { organizationId }
+    });
+
+    const memberLimit = subscription.plan.memberLimit;
+
+    // Check subscription member limit
+    if (
+      memberLimit !== null &&
+      memberCount >= memberLimit
+    ) {
+      throw new Error("MEMBER_LIMIT_REACHED");
+    }
+
+    // Create membership
+  // Create membership
+const createdMembership = await tx.membership.create({
+  data: {
+    userId: newUser.id,
+    organizationId,
+    role: role as "ADMIN" | "MEMBER" | "VIEWER"
+  }
+});
+
+// Record audit log
+await createAuditLog({
+  organizationId,
+  userId,
+  action: "MEMBER_ADDED",
+  description: `${newUser.name} was added as ${role}`,
+  metadata: {
+    memberUserId: newUser.id,
+    email: newUser.email,
+    role
+  }
+}, tx);
+
+return createdMembership;
+  },
+  {
+    isolationLevel: "Serializable"
+  }
+);
 
     return res.status(201).json({
       message: "Member added successfully",
@@ -209,12 +276,45 @@ export const addOrganizationMember = async (
     });
 
   } catch (error) {
-    console.error("Add member error:", error);
+  if (error instanceof Error) {
+    if (error.message === "MEMBER_LIMIT_REACHED") {
+      return res.status(403).json({
+        message:
+          "Member limit reached. Please upgrade your subscription plan."
+      });
+    }
 
-    return res.status(500).json({
-      message: "Something went wrong"
-    });
+    if (error.message === "SUBSCRIPTION_INACTIVE") {
+      return res.status(403).json({
+        message: "Organization subscription is not active."
+      });
+    }
   }
+
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error
+  ) {
+    if (error.code === "P2034") {
+      return res.status(409).json({
+        message: "Concurrent request detected. Please try again."
+      });
+    }
+
+    if (error.code === "P2002") {
+      return res.status(409).json({
+        message: "User is already a member."
+      });
+    }
+  }
+
+  console.error("Add member error:", error);
+
+  return res.status(500).json({
+    message: "Something went wrong"
+  });
+}
 };
 
 
@@ -360,15 +460,27 @@ export const removeOrganizationMember = async (
         message: "ADMIN cannot remove another ADMIN"
       });
     }
-
-    await prisma.membership.delete({
-      where: {
-        userId_organizationId: {
-          userId: memberUserId,
-          organizationId
-        }
+await prisma.$transaction(async (tx) => {
+  await tx.membership.delete({
+    where: {
+      userId_organizationId: {
+        userId: memberUserId,
+        organizationId
       }
-    });
+    }
+  });
+
+  await createAuditLog({
+    organizationId,
+    userId,
+    action: "MEMBER_REMOVED",
+    description: "A member was removed from the organization",
+    metadata: {
+      memberUserId,
+      previousRole: targetMembership.role
+    }
+  }, tx);
+});
 
     return res.status(200).json({
       message: "Member removed successfully"
@@ -453,8 +565,9 @@ export const updateMemberRole = async (
         message: "Organization owner's role cannot be changed"
       });
     }
-
-    const updatedMembership = await prisma.membership.update({
+const updatedMembership = await prisma.$transaction(
+  async (tx) => {
+    const updated = await tx.membership.update({
       where: {
         userId_organizationId: {
           userId: memberUserId,
@@ -465,6 +578,22 @@ export const updateMemberRole = async (
         role
       }
     });
+
+    await createAuditLog({
+      organizationId,
+      userId,
+      action: "ROLE_UPDATED",
+      description: `Member role changed from ${targetMembership.role} to ${role}`,
+      metadata: {
+        memberUserId,
+        oldRole: targetMembership.role,
+        newRole: role
+      }
+    }, tx);
+
+    return updated;
+  }
+);
 
     return res.status(200).json({
       message: "Member role updated successfully",
